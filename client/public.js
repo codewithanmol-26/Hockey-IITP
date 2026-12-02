@@ -156,16 +156,45 @@ async function fetchPublic() {
   pubBusy = true;
   pubErr = "";
   try {
-    const r = await fetch(API + "/api/public");
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || "Error " + r.status);
-    PUB = j;
-    TEAM = j.team || TEAM;
+    let lastErr = null;
+    for (let i = 0; i < 2; i++) {
+      const ac =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      const tm = ac ? setTimeout(() => ac.abort(), 18000) : 0;
+      try {
+        const r = await fetch(
+          API + "/api/public",
+          ac ? { signal: ac.signal } : {},
+        );
+        if (tm) clearTimeout(tm);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const err = new Error(j.error || "Error " + r.status);
+          err.status = r.status;
+          throw err;
+        }
+        PUB = j;
+        TEAM = j.team || TEAM;
+        lastErr = null;
+        break;
+      } catch (e) {
+        if (tm) clearTimeout(tm);
+        lastErr = e;
+        if (e && e.status && ![502, 503, 504].includes(e.status)) break;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) break;
+        if (i === 0) await new Promise((res) => setTimeout(res, 1000));
+      }
+    }
+    if (lastErr) throw lastErr;
   } catch (e) {
+    const isOffline =
+      typeof navigator !== "undefined" && navigator.onLine === false;
     pubErr =
-      e.message && !/fetch|network/i.test(e.message)
+      e && e.status && e.message && !/fetch|network/i.test(e.message)
         ? e.message
-        : "Cannot reach the server. Check your connection and try again.";
+        : isOffline
+          ? "No internet connection. Check your Wi-Fi or mobile data and tap Retry."
+          : "Cannot reach the server right now. Check your connection and try again.";
   }
   pubBusy = false;
   if (!gid("pub").hidden) drawPublic();

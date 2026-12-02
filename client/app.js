@@ -628,7 +628,10 @@ async function api(path, o = {}) {
   if (m !== "GET") window.__wrote = Date.now(); // after a save, the next data load skips the server's 10 second cache
   const body = o.body ? JSON.stringify(o.body) : undefined;
   const tmo = o.timeout || (body && body.length > 200000 ? 90000 : 25000);
-  const tries = m === "GET" ? 3 : m === "POST" ? 1 : 2; // POST is never repeated, it could be saved twice
+  const safePost =
+    m === "POST" &&
+    (o.retry === true || /^\/api\/(auth\/|player\/check)/.test(path));
+  const tries = m === "GET" ? 3 : safePost ? 2 : m === "POST" ? 1 : 2; // POST mutations are not repeated so they cannot be saved twice
   let last;
   for (let i = 0; i < tries; i++) {
     const ac = new AbortController(),
@@ -659,13 +662,18 @@ async function api(path, o = {}) {
     } catch (e) {
       clearTimeout(tm);
       if (e.status) throw e;
+      const isOffline =
+        typeof navigator !== "undefined" && navigator.onLine === false;
       last = new Error(
         e.name === "AbortError"
           ? "The connection is too slow. Please try again."
-          : "No internet connection. Please try again.",
+          : isOffline
+            ? "No internet connection. Check your Wi-Fi or mobile data and try again."
+            : "Cannot reach the server right now. Please check your connection and try again.",
       );
       last.network = true;
-      if (i < tries - 1) {
+      last.offline = isOffline;
+      if (i < tries - 1 && !isOffline) {
         await netWait(1200 * (i + 1));
         continue;
       }
@@ -1778,22 +1786,31 @@ async function load(force) {
       showLogin();
       return;
     }
+    const isOffline =
+      (typeof navigator !== "undefined" && navigator.onLine === false) ||
+      e.offline;
     if (loaded) {
       // keep showing what we have, just say so
       setNet(
-        e.network
-          ? "📡 Slow or no connection. Showing your last saved data."
-          : "⚠️ Server is busy. Showing your last saved data.",
+        isOffline
+          ? "📡 No internet connection. Showing your last saved data."
+          : e.network
+            ? "📡 Slow or unreachable server. Showing your last saved data."
+            : "⚠️ Server is busy. Showing your last saved data.",
       );
     } else {
       err = e.status
         ? e.message
-        : "Cannot reach the server. Check your connection and try again.";
+        : isOffline
+          ? "No internet connection. Check your Wi-Fi or mobile data and try again."
+          : "Cannot reach the server right now. Check your connection and try again.";
       showApp();
       render();
     }
     clearTimeout(retryT);
-    retryT = setTimeout(() => load(true), 8000); // keeps trying quietly
+    if (!isOffline) {
+      retryT = setTimeout(() => load(true), 8000); // keeps trying quietly when online
+    }
   }
 }
 
@@ -9701,15 +9718,36 @@ function vBugs() {
 
 boot();
 setInterval(() => {
-  if (token && !document.hidden) {
+  if (
+    token &&
+    !document.hidden &&
+    (typeof navigator === "undefined" || navigator.onLine !== false)
+  ) {
     load();
     checkAlerts();
   }
 }, 20000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) {
+  if (
+    !document.hidden &&
+    (typeof navigator === "undefined" || navigator.onLine !== false)
+  ) {
     load();
     checkAlerts();
+  }
+});
+window.addEventListener("online", () => {
+  if (token) {
+    if (loaded) setNet("📡 Connection restored. Updating…");
+    load(true);
+    checkAlerts();
+  } else if (typeof fetchPublic === "function") {
+    fetchPublic();
+  }
+});
+window.addEventListener("offline", () => {
+  if (token && loaded) {
+    setNet("📡 No internet connection. Showing your last saved data.");
   }
 });
 

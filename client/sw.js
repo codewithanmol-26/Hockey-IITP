@@ -1,14 +1,14 @@
 // Makes the page installable and able to show alerts. Only the app files are cached; /api (the data) is never cached.
-const V = "hk-v139",
+const V = "hk-v140",
   SHELL = [
     "./",
     "index.html",
     "favicon.ico",
-    "style.css?v=139",
-    "app.js?v=139",
-    "public.js?v=139",
-    "extras.js?v=139",
-    "help.js",
+    "style.css?v=140",
+    "app.js?v=140",
+    "public.js?v=140",
+    "extras.js?v=140",
+    "help.js?v=83",
     "icons.js?v=89",
     "config.js",
     "chat.js?v=85",
@@ -34,7 +34,7 @@ self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
       .open(V)
-      .then((c) => c.addAll(SHELL))
+      .then((c) => Promise.all(SHELL.map((u) => c.add(u).catch(() => {}))))
       .catch(() => {}),
   );
   self.skipWaiting();
@@ -74,26 +74,37 @@ self.addEventListener("fetch", (e) => {
     u.pathname.endsWith("/index.html");
   if (isNav) {
     e.respondWith(
-      fetch(r)
-        .then((res) => {
+      (async () => {
+        try {
+          const res = await fetch(r);
           if (res && res.ok) {
             const copy = res.clone();
             caches.open(V).then((h) => h.put(r, copy));
           }
           return res;
-        })
-        .catch(() =>
-          caches
-            .match(r)
-            .then((c) => c || caches.match("index.html") || caches.match("./")),
-        ),
+        } catch (err) {
+          return (
+            (await caches.match(r)) ||
+            (await caches.match(r, { ignoreSearch: true })) ||
+            (await caches.match("index.html")) ||
+            (await caches.match("./")) ||
+            new Response(
+              '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IITP Hockey</title><body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 20px;background:#0b2a4a;color:#fff"><h2>You appear to be offline</h2><p>Check your internet connection and tap Retry.</p><button onclick="location.reload()" style="padding:10px 20px;border-radius:10px;border:0;font-weight:700;cursor:pointer">Retry</button></body>',
+              { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } },
+            )
+          );
+        }
+      })(),
     );
     return;
   }
 
   // Stale-while-revalidate for versioned static assets
   e.respondWith(
-    caches.match(r).then((cached) => {
+    (async () => {
+      const cached =
+        (await caches.match(r)) ||
+        (await caches.match(r, { ignoreSearch: true }));
       const net = fetch(r)
         .then((x) => {
           if (x && x.ok) {
@@ -102,10 +113,10 @@ self.addEventListener("fetch", (e) => {
           }
           return x;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
 
       return cached || net;
-    }),
+    })(),
   );
 });
 self.addEventListener("notificationclick", (e) => {
